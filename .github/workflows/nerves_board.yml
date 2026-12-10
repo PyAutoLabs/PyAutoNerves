@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -132,6 +132,17 @@ jobs:
         with:
           path: _site
 
+      # deploy-pages can list the run's artifacts a moment before the upload
+      # above is visible and fail with `Found 0 artifact(s)` (actions/deploy-pages#458;
+      # the same fix as PyAutoBrain#851). The artifact does appear later in the same
+      # run, so one retry after a short wait recovers; a second failure fails the job.
       - id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
         if: github.ref == 'refs/heads/main'
+      - name: Wait before retrying the Pages deploy
+        if: github.ref == 'refs/heads/main' && steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - id: deployment_retry
+        uses: actions/deploy-pages@v4
+        if: github.ref == 'refs/heads/main' && steps.deployment.outcome == 'failure'
