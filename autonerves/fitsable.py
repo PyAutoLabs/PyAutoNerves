@@ -48,6 +48,91 @@ SMALL_DATASETS_SHAPE_HEADER_KEY = "SMALLSHP"
 SMALL_DATASETS_SHAPE_HEADER_COMMENT = "small-datasets cap at write time (rowsxcols)"
 
 
+# The in-memory row order of every array PyAutoArray writes, recorded on disk.
+#
+# PyAutoArray holds a 2D array with row 0 at the +y (top) edge, and writes it
+# to FITS in that order, so FITS pixel row 1 of a library-written file is the
+# +y edge. A standard FITS image is stored the other way round (row 1 is the
+# bottom, south edge when north is up). An importer that resolves orientation
+# (``autoarray.structures.arrays.orientation``) must therefore never flip a file
+# the library wrote itself: flipping it would mirror the image. This card is
+# how it tells the two apart.
+#
+# The two states:
+#
+# - ``PYROWS = 'NATIVE'`` -- written by the PyAuto libraries through this
+#   module; row 0 is the +y edge. Load unflipped, always.
+# - **absent** -- unknown. Written before this card existed, or by another
+#   tool. Readers fall back on what the caller declares (``orientation=``),
+#   which defaults to today's behaviour.
+#
+# The card records what the writer did; it never decides orientation on its
+# own for a file that lacks it. It is written on every HDU this module builds,
+# including uv / visibility tables of shape ``(N, 2)``; it is harmless there
+# because their readers never consult it.
+#
+# Same 8-character ceiling as ``SMALLDAT``, for the same load-bearing reason: a
+# 9-character keyword is silently promoted to HIERARCH and missed by
+# ``header.get()``, which reads as absent. Any rename is a wire-format change
+# (the reader in PyAutoArray uses :func:`rows_are_native_from`), not a refactor.
+NATIVE_ROWS_HEADER_KEY = "PYROWS"
+NATIVE_ROWS_HEADER_VALUE = "NATIVE"
+NATIVE_ROWS_HEADER_COMMENT = "row 0 is the +y edge (PyAutoArray native order)"
+
+
+def stamp_native_rows(header):
+    """
+    Record in a FITS ``header``, in place, that its array is stored in
+    PyAutoArray's native row order (row 0 is the +y edge).
+
+    Every FITS built by :func:`hdu_list_for_output_from` (and so written by
+    :func:`output_to_fits`) carries this card (``PYROWS = 'NATIVE'``, see
+    :data:`NATIVE_ROWS_HEADER_KEY`), so an orientation-resolving importer can
+    tell a file the library wrote from a standard-order FITS image and never
+    flip the former. Like ``SMALLDAT`` it is truthful by construction, because
+    it is written in the same call that writes the data.
+
+    It is not universal: files assembled by hand (PyAutoFit's aggregator,
+    workspace scripts using raw astropy) and files written before this card
+    existed lack it. Absence means "unknown", never "standard order".
+
+    The card is also written on uv / visibility tables of shape ``(N, 2)``;
+    their readers never consult it, so it is harmless there.
+
+    :func:`write_hdu_list` does not stamp it, because it also accepts HDUs
+    built elsewhere whose row order it cannot vouch for.
+
+    Assignment (not ``append``) keeps it idempotent.
+    """
+    header[NATIVE_ROWS_HEADER_KEY] = (
+        NATIVE_ROWS_HEADER_VALUE,
+        NATIVE_ROWS_HEADER_COMMENT,
+    )
+    return header
+
+
+def rows_are_native_from(header) -> Optional[bool]:
+    """
+    Read the native-row-order card from a FITS ``header``.
+
+    Returns
+    -------
+    ``True`` if the header carries ``PYROWS = 'NATIVE'`` (written by the PyAuto
+    libraries, row 0 is the +y edge), ``None`` if the card is absent (unknown:
+    a legacy file or another tool's file). A card with any other value is also
+    treated as ``None``: this module only ever writes ``'NATIVE'``.
+    """
+    if header is None:
+        return None
+
+    value = header.get(NATIVE_ROWS_HEADER_KEY)
+
+    if isinstance(value, str) and value.strip().upper() == NATIVE_ROWS_HEADER_VALUE:
+        return True
+
+    return None
+
+
 def stamp_small_datasets_regime(header):
     """
     Record the small-datasets regime in a FITS ``header``, in place.
@@ -138,6 +223,13 @@ def hdu_list_for_output_from(
 
     Each HDU contains its `ext_name` in the header, which is visible when the .fits file is loaded in DS9.
 
+    Every HDU is stamped ``PYROWS = 'NATIVE'`` (see :func:`stamp_native_rows`): the arrays are assumed to be in
+    PyAutoArray's in-memory row order (row 0 is the +y edge). Known limitation: the card cannot check that. Raw
+    pixels copied from another tool's standard-order file and written through here (or :func:`output_to_fits`) are
+    stamped too, so a later ``orientation="north_up"`` or ``"wcs"`` load of the copy refuses with an
+    ``OrientationException``. The failure is loud, never a silent mirror. To copy an external file unchanged, use
+    :func:`write_hdu_list` with the original HDUs, which adds no card.
+
     Parameters
     ----------
     values
@@ -179,6 +271,7 @@ def hdu_list_for_output_from(
                 header.append((key_str, float(value), ""))
 
     stamp_small_datasets_regime(header)
+    stamp_native_rows(header)
 
     for i, values in enumerate(values_list):
     
@@ -238,6 +331,14 @@ def output_to_fits(
 
 def write_hdu_list(hdu_list, file_path, overwrite=False):
     """Write an ``HDUList`` to a FITS file, creating directories as needed.
+
+    The primary HDU is stamped with the small-datasets regime
+    (:func:`stamp_small_datasets_regime`). The native-row-order card
+    (``PYROWS``) is NOT added here: this function accepts any ``HDUList``,
+    including one read from another tool's standard-order file, and the card
+    is an assertion about row order that only the code building the HDUs can
+    make. Build library arrays with :func:`hdu_list_for_output_from`, which
+    stamps it.
 
     Parameters
     ----------
