@@ -341,3 +341,76 @@ def test__stamping_twice_is_idempotent(tmp_path, monkeypatch):
 
     assert [card.keyword for card in header.cards].count(SHAPE_KEY) == 1
     assert [card.keyword for card in header.cards].count(KEY) == 1
+
+
+"""
+__native row order card (PyAutoArray#738)__
+
+Every FITS the libraries write stores its array with row 0 at the +y edge, the
+reverse of a standard north-up FITS image. `PYROWS = 'NATIVE'` records that, so
+an orientation-resolving importer never flips (and so mirrors) a file the
+library wrote itself. Absence means unknown.
+"""
+
+ROWS_KEY = fitsable.NATIVE_ROWS_HEADER_KEY
+
+
+def test__native_rows_key_stays_within_the_fits_standard_card_limit():
+    assert len(ROWS_KEY) <= 8
+
+
+def test__output_to_fits__stamps_native_rows(tmp_path):
+    fitsable.output_to_fits(np.ones((2, 3)), file_path=tmp_path / "a.fits")
+
+    header = fitsable.header_obj_from(file_path=tmp_path / "a.fits", hdu=0)
+
+    assert header[ROWS_KEY] == "NATIVE"
+    assert fitsable.rows_are_native_from(header) is True
+
+
+def test__multi_hdu_funnel__stamps_native_rows_on_every_hdu(tmp_path):
+    hdu_list = fitsable.hdu_list_for_output_from(
+        values_list=[np.ones((2, 2)), np.zeros((2, 2))],
+        ext_name_list=["data", "noise_map"],
+    )
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "multi.fits")
+
+    for hdu in (0, 1):
+        header = fitsable.header_obj_from(file_path=tmp_path / "multi.fits", hdu=hdu)
+        assert fitsable.rows_are_native_from(header) is True
+
+
+def test__write_hdu_list__does_not_stamp_an_hdu_list_built_elsewhere(
+    tmp_path,
+):
+    # An HDUList from another tool (e.g. a standard-order north-up image copied
+    # through) must not be certified as PyAutoArray native rows: that would make
+    # a later orientation="wcs" load refuse a file it could read before the copy.
+    hdu_list = fits.HDUList(
+        [fits.PrimaryHDU(np.ones((2, 2))), fits.ImageHDU(np.ones((2, 2)))]
+    )
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "raw.fits")
+
+    for hdu in (0, 1):
+        header = fitsable.header_obj_from(file_path=tmp_path / "raw.fits", hdu=hdu)
+        assert ROWS_KEY not in header
+        assert fitsable.rows_are_native_from(header) is None
+
+
+def test__native_rows_stamp_is_idempotent_across_both_funnels(tmp_path):
+    hdu_list = fitsable.hdu_list_for_output_from(values_list=[np.ones((2, 2))])
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "twice.fits")
+
+    header = fitsable.header_obj_from(file_path=tmp_path / "twice.fits", hdu=0)
+
+    assert list(header.keys()).count(ROWS_KEY) == 1
+
+
+def test__rows_are_native_from__absent_card_is_unknown(tmp_path):
+    create_fits(tmp_path / "plain.fits", np.ones((2, 2)))
+
+    header = fitsable.header_obj_from(file_path=tmp_path / "plain.fits", hdu=0)
+
+    assert fitsable.rows_are_native_from(header) is None
+    assert fitsable.rows_are_native_from(fits.Header()) is None
+    assert fitsable.rows_are_native_from(None) is None
