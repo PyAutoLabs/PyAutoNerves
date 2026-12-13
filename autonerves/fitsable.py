@@ -239,11 +239,21 @@ def _is_reserved_header_key(key_str) -> bool:
     ``PYROWS`` is reserved: only the writer may set it, from ``rows_native``. A caller's ``header_dict`` entry with
     that key (in any case) is dropped, so metadata copied from another file can never certify or contradict the
     row order of the arrays being written.
+
+    The key is compared as astropy stores it: surrounding whitespace and a leading ``HIERARCH`` prefix (in any case)
+    are removed first, so ``"HIERARCH PYROWS"``, which astropy writes as the card ``PYROWS``, is dropped too.
     """
-    return (
-        isinstance(key_str, str)
-        and key_str.strip().upper() == NATIVE_ROWS_HEADER_KEY
-    )
+    if not isinstance(key_str, str):
+        return False
+
+    parts = key_str.strip().split(None, 1)
+
+    if len(parts) == 2 and parts[0].upper() == "HIERARCH":
+        keyword = parts[1].strip()
+    else:
+        keyword = key_str.strip()
+
+    return keyword.upper() == NATIVE_ROWS_HEADER_KEY
 
 
 def hdu_list_for_output_from(

@@ -473,7 +473,9 @@ def test__multi_hdu_funnel__rows_native_list_of_wrong_length__raises():
         )
 
 
-@pytest.mark.parametrize("key", ["PYROWS", "pyrows", "PyRows"])
+@pytest.mark.parametrize(
+    "key", ["PYROWS", "pyrows", "PyRows", "HIERARCH PYROWS", "hierarch pyrows"]
+)
 def test__header_dict_cannot_set_the_reserved_native_rows_key(tmp_path, key):
     hdu_list = fitsable.hdu_list_for_output_from(
         values_list=[np.ones((2, 2)), np.zeros((2, 2))],
