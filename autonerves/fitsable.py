@@ -61,10 +61,12 @@ SMALL_DATASETS_SHAPE_HEADER_COMMENT = "small-datasets cap at write time (rowsxco
 # The two states:
 #
 # - ``PYROWS = 'NATIVE'`` -- written by the PyAuto libraries through this
-#   module; row 0 is the +y edge. Load unflipped, always.
+#   module; row 0 is the +y edge. Load unflipped, always: the default load
+#   (``orientation="wcs"``) takes it as stored, whatever WCS it carries.
 # - **absent** -- unknown. Written before this card existed, or by another
-#   tool. Readers fall back on what the caller declares (``orientation=``),
-#   which defaults to today's behaviour.
+#   tool. Readers resolve it from what the caller declares (``orientation=``);
+#   by default the file's WCS decides (north-up), and a file with neither the
+#   card nor a WCS is refused (``orientation="native"`` loads it as stored).
 #
 # The card records what the writer did; it never decides orientation on its
 # own for a file that lacks it. It is written on every HDU this module builds
@@ -280,9 +282,10 @@ def hdu_list_for_output_from(
     ``aplt.fits_array``) read this from each array's own provenance.
 
     The default ``True`` keeps the behaviour of callers that do not pass the argument: every HDU is stamped. A
-    wrong ``True`` is loud, never a silent mirror: a later ``orientation="north_up"`` or ``"wcs"`` load of the copy
-    refuses with an ``OrientationException``. To copy an external file unchanged, use :func:`write_hdu_list` with
-    the original HDUs, which adds no card.
+    stamped HDU always loads as stored: the default load (``orientation="wcs"``) and ``"native"`` take it
+    unflipped, and ``orientation="north_up"`` refuses it with an ``OrientationException``. So a wrong ``True`` on
+    pixels another tool stored south-up keeps them south-up on reload. To copy an external file unchanged, use
+    :func:`write_hdu_list` with the original HDUs, which adds no card.
 
     ``PYROWS`` is a reserved key: an entry in ``header_dict`` with that key, in any case, is dropped.
 
@@ -375,9 +378,10 @@ def output_to_fits(
     Write a NumPy array to a .fits file.
 
     The file is stamped ``PYROWS = 'NATIVE'`` when ``rows_native`` is ``True`` (the default), declaring the array
-    is in PyAutoArray's native row order (row 0 is the +y edge). Pass ``False`` for raw pixels copied from another
-    tool's file and loaded with ``orientation="native"``. This function sees only a NumPy array, so it cannot work
-    that out itself; ``aa.output_to_fits`` reads it from an ``Array2D`` or ``Mask2D``'s provenance.
+    is in PyAutoArray's native row order (row 0 is the +y edge), so every later default load takes it as stored.
+    Pass ``False`` for raw pixels copied from another tool's file and loaded with ``orientation="native"``. This
+    function sees only a NumPy array, so it cannot work that out itself; ``aa.output_to_fits`` reads it from an
+    ``Array2D`` or ``Mask2D``'s provenance.
 
     Parameters
     ----------
