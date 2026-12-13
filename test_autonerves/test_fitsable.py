@@ -414,3 +414,92 @@ def test__rows_are_native_from__absent_card_is_unknown(tmp_path):
     assert fitsable.rows_are_native_from(header) is None
     assert fitsable.rows_are_native_from(fits.Header()) is None
     assert fitsable.rows_are_native_from(None) is None
+
+
+def test__output_to_fits__rows_native_false__writes_no_card(tmp_path):
+    fitsable.output_to_fits(
+        np.ones((2, 3)), file_path=tmp_path / "a.fits", rows_native=False
+    )
+
+    header = fitsable.header_obj_from(file_path=tmp_path / "a.fits", hdu=0)
+
+    assert ROWS_KEY not in header
+    assert fitsable.rows_are_native_from(header) is None
+    # The regime card is independent of row order and is still written.
+    assert fitsable.SMALL_DATASETS_HEADER_KEY in header
+
+
+def test__multi_hdu_funnel__rows_native_false__no_card_on_any_hdu(tmp_path):
+    hdu_list = fitsable.hdu_list_for_output_from(
+        values_list=[np.ones((2, 2)), np.zeros((2, 2)), np.ones((3, 3))],
+        ext_name_list=["data", "noise_map", "psf"],
+        rows_native=False,
+    )
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "multi.fits")
+
+    for hdu in (0, 1, 2):
+        header = fitsable.header_obj_from(file_path=tmp_path / "multi.fits", hdu=hdu)
+        assert ROWS_KEY not in header
+        assert fitsable.SMALL_DATASETS_HEADER_KEY in header
+
+
+def test__multi_hdu_funnel__rows_native_list__stamps_per_hdu(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYAUTO_SMALL_DATASETS", "1")
+
+    hdu_list = fitsable.hdu_list_for_output_from(
+        values_list=[np.ones((2, 2)), np.zeros((2, 2)), np.ones((3, 3))],
+        ext_name_list=["data", "noise_map", "psf"],
+        rows_native=[False, True, False],
+    )
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "mixed.fits")
+
+    expected = {0: None, 1: True, 2: None}
+
+    for hdu, native in expected.items():
+        header = fitsable.header_obj_from(file_path=tmp_path / "mixed.fits", hdu=hdu)
+        assert fitsable.rows_are_native_from(header) is native
+        assert header[fitsable.SMALL_DATASETS_HEADER_KEY] is True
+        assert fitsable.SMALL_DATASETS_SHAPE_HEADER_KEY in header
+
+    # The per-HDU headers are independent: EXTNAME is not shared either.
+    assert [h.header["EXTNAME"] for h in hdu_list] == ["DATA", "NOISE_MAP", "PSF"]
+
+
+def test__multi_hdu_funnel__rows_native_list_of_wrong_length__raises():
+    with pytest.raises(ValueError):
+        fitsable.hdu_list_for_output_from(
+            values_list=[np.ones((2, 2)), np.zeros((2, 2))],
+            rows_native=[True],
+        )
+
+
+@pytest.mark.parametrize(
+    "key", ["PYROWS", "pyrows", "PyRows", "HIERARCH PYROWS", "hierarch pyrows"]
+)
+def test__header_dict_cannot_set_the_reserved_native_rows_key(tmp_path, key):
+    hdu_list = fitsable.hdu_list_for_output_from(
+        values_list=[np.ones((2, 2)), np.zeros((2, 2))],
+        header_dict={key: "NATIVE", "PIXSCALE": 0.1},
+        rows_native=[False, True],
+    )
+    fitsable.write_hdu_list(hdu_list, file_path=tmp_path / "reserved.fits")
+
+    header_0 = fitsable.header_obj_from(file_path=tmp_path / "reserved.fits", hdu=0)
+    header_1 = fitsable.header_obj_from(file_path=tmp_path / "reserved.fits", hdu=1)
+
+    assert ROWS_KEY not in header_0
+    assert list(header_1.keys()).count(ROWS_KEY) == 1
+    assert header_1[ROWS_KEY] == "NATIVE"
+
+    for header in (header_0, header_1):
+        assert header["PIXSCALE"] == 0.1
+        assert fitsable.SMALL_DATASETS_HEADER_KEY in header
+
+    # A caller cannot contradict a True stamp with a junk value either.
+    fitsable.output_to_fits(
+        np.ones((2, 2)),
+        file_path=tmp_path / "junk.fits",
+        header_dict={key: "REVERSED"},
+    )
+    header = fitsable.header_obj_from(file_path=tmp_path / "junk.fits", hdu=0)
+    assert header[ROWS_KEY] == "NATIVE"

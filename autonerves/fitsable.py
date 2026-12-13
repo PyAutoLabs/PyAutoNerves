@@ -67,9 +67,12 @@ SMALL_DATASETS_SHAPE_HEADER_COMMENT = "small-datasets cap at write time (rowsxco
 #   which defaults to today's behaviour.
 #
 # The card records what the writer did; it never decides orientation on its
-# own for a file that lacks it. It is written on every HDU this module builds,
-# including uv / visibility tables of shape ``(N, 2)``; it is harmless there
-# because their readers never consult it.
+# own for a file that lacks it. It is written on every HDU this module builds
+# whose caller declares ``rows_native=True`` (the default), including uv /
+# visibility tables of shape ``(N, 2)``; it is harmless there because their
+# readers never consult it. A caller writing raw pixels whose row order was
+# never resolved (an ``orientation="native"`` load of another tool's file)
+# declares ``rows_native=False`` and the HDU gets no card.
 #
 # Same 8-character ceiling as ``SMALLDAT``, for the same load-bearing reason: a
 # 9-character keyword is silently promoted to HIERARCH and missed by
@@ -85,9 +88,9 @@ def stamp_native_rows(header):
     Record in a FITS ``header``, in place, that its array is stored in
     PyAutoArray's native row order (row 0 is the +y edge).
 
-    Every FITS built by :func:`hdu_list_for_output_from` (and so written by
-    :func:`output_to_fits`) carries this card (``PYROWS = 'NATIVE'``, see
-    :data:`NATIVE_ROWS_HEADER_KEY`), so an orientation-resolving importer can
+    Every HDU built by :func:`hdu_list_for_output_from` (and so written by
+    :func:`output_to_fits`) with ``rows_native=True`` carries this card
+    (``PYROWS = 'NATIVE'``, see :data:`NATIVE_ROWS_HEADER_KEY`), so an orientation-resolving importer can
     tell a file the library wrote from a standard-order FITS image and never
     flip the former. Like ``SMALLDAT`` it is truthful by construction, because
     it is written in the same call that writes the data.
@@ -209,10 +212,55 @@ def stamp_small_datasets_regime(header):
     return header
 
 
+def _rows_native_list_from(
+    rows_native: Union[bool, List[bool]], total_hdus: int
+) -> List[bool]:
+    """
+    Expand the ``rows_native`` argument of :func:`hdu_list_for_output_from` into one bool per HDU.
+
+    A single bool applies to every HDU; a list must give exactly one bool per HDU.
+    """
+    if isinstance(rows_native, (bool, np.bool_)):
+        return [bool(rows_native)] * total_hdus
+
+    rows_native = [bool(value) for value in rows_native]
+
+    if len(rows_native) != total_hdus:
+        raise ValueError(
+            f"rows_native has {len(rows_native)} entries but {total_hdus} HDUs are being written: "
+            "pass one bool for every HDU, or a single bool for all of them."
+        )
+
+    return rows_native
+
+
+def _is_reserved_header_key(key_str) -> bool:
+    """
+    ``PYROWS`` is reserved: only the writer may set it, from ``rows_native``. A caller's ``header_dict`` entry with
+    that key (in any case) is dropped, so metadata copied from another file can never certify or contradict the
+    row order of the arrays being written.
+
+    The key is compared as astropy stores it: surrounding whitespace and a leading ``HIERARCH`` prefix (in any case)
+    are removed first, so ``"HIERARCH PYROWS"``, which astropy writes as the card ``PYROWS``, is dropped too.
+    """
+    if not isinstance(key_str, str):
+        return False
+
+    parts = key_str.strip().split(None, 1)
+
+    if len(parts) == 2 and parts[0].upper() == "HIERARCH":
+        keyword = parts[1].strip()
+    else:
+        keyword = key_str.strip()
+
+    return keyword.upper() == NATIVE_ROWS_HEADER_KEY
+
+
 def hdu_list_for_output_from(
     values_list: List[np.ndarray],
     header_dict: Optional[dict] = None,
     ext_name_list: Optional[List[str]] = None,
+    rows_native: Union[bool, List[bool]] = True,
 ) -> fits.HDUList:
     """
     Returns the HDU list which can be used to output arrays to a .fits file.
@@ -223,12 +271,20 @@ def hdu_list_for_output_from(
 
     Each HDU contains its `ext_name` in the header, which is visible when the .fits file is loaded in DS9.
 
-    Every HDU is stamped ``PYROWS = 'NATIVE'`` (see :func:`stamp_native_rows`): the arrays are assumed to be in
-    PyAutoArray's in-memory row order (row 0 is the +y edge). Known limitation: the card cannot check that. Raw
-    pixels copied from another tool's standard-order file and written through here (or :func:`output_to_fits`) are
-    stamped too, so a later ``orientation="north_up"`` or ``"wcs"`` load of the copy refuses with an
-    ``OrientationException``. The failure is loud, never a silent mirror. To copy an external file unchanged, use
-    :func:`write_hdu_list` with the original HDUs, which adds no card.
+    Each HDU whose ``rows_native`` entry is ``True`` is stamped ``PYROWS = 'NATIVE'`` (see
+    :func:`stamp_native_rows`): its array is in PyAutoArray's in-memory row order (row 0 is the +y edge). An HDU
+    whose entry is ``False`` gets no card, which readers treat as "unknown" and resolve from what the caller
+    declares (``orientation=``). The caller decides, because only the caller knows where the pixels came from:
+    pass ``False`` for raw pixels copied from another tool's file and loaded with ``orientation="native"``, whose
+    row order the library never resolved. PyAutoArray's typed writers (``aa.output_to_fits``, ``fits_imaging``,
+    ``aplt.fits_array``) read this from each array's own provenance.
+
+    The default ``True`` keeps the behaviour of callers that do not pass the argument: every HDU is stamped. A
+    wrong ``True`` is loud, never a silent mirror: a later ``orientation="north_up"`` or ``"wcs"`` load of the copy
+    refuses with an ``OrientationException``. To copy an external file unchanged, use :func:`write_hdu_list` with
+    the original HDUs, which adds no card.
+
+    ``PYROWS`` is a reserved key: an entry in ``header_dict`` with that key, in any case, is dropped.
 
     Parameters
     ----------
@@ -239,6 +295,9 @@ def hdu_list_for_output_from(
     ext_name_list
         The names of the extension in the fits file, which displays in the header of the fits file and is visible
         for example when the .fits is loaded in DS9.
+    rows_native
+        Whether each array is in PyAutoArray's native row order, so its HDU is stamped ``PYROWS = 'NATIVE'``. One
+        bool for every HDU, or a list with one bool per HDU.
 
     Returns
     -------
@@ -252,10 +311,15 @@ def hdu_list_for_output_from(
     hdu_list_for_output_from(
         values_list=[data, noise_map]
         header_dict={"Example": 0.5},
-        ext_name_list=["data", "noise_map"]
+        ext_name_list=["data", "noise_map"],
+        rows_native=[False, True],
     )
     """
     from astropy.io import fits
+
+    rows_native_list = _rows_native_list_from(
+        rows_native=rows_native, total_hdus=len(values_list)
+    )
 
     hdu_list = []
 
@@ -265,18 +329,25 @@ def hdu_list_for_output_from(
         for key, value in header_dict.items():
             # Convert enum to its string value if needed
             key_str = key.value if isinstance(key, Enum) else key
+            if _is_reserved_header_key(key_str):
+                continue
             try:
                 header.append((key_str, value, ""))
             except ValueError:
                 header.append((key_str, float(value), ""))
 
     stamp_small_datasets_regime(header)
-    stamp_native_rows(header)
 
     for i, values in enumerate(values_list):
-    
+
+        # Each HDU gets its own header, so the row-order card of one HDU can never leak into another.
+        hdu_header = header.copy()
+
         if ext_name_list is not None:
-            header["EXTNAME"] = ext_name_list[i].upper()
+            hdu_header["EXTNAME"] = ext_name_list[i].upper()
+
+        if rows_native_list[i]:
+            stamp_native_rows(hdu_header)
 
         # Convert from JAX
         try:
@@ -285,11 +356,12 @@ def hdu_list_for_output_from(
             values = np.array(values)
 
         if i == 0:
-            hdu_list.append(fits.PrimaryHDU(values, header=header))
+            hdu_list.append(fits.PrimaryHDU(values, header=hdu_header))
         else:
-            hdu_list.append(fits.ImageHDU(values, header=header))
-         
+            hdu_list.append(fits.ImageHDU(values, header=hdu_header))
+
     return fits.HDUList(hdus=hdu_list)
+
 
 def output_to_fits(
     values: np.ndarray,
@@ -297,9 +369,15 @@ def output_to_fits(
     overwrite: bool = False,
     header_dict: Optional[dict] = None,
     ext_name: Optional[str] = None,
+    rows_native: bool = True,
 ):
     """
     Write a NumPy array to a .fits file.
+
+    The file is stamped ``PYROWS = 'NATIVE'`` when ``rows_native`` is ``True`` (the default), declaring the array
+    is in PyAutoArray's native row order (row 0 is the +y edge). Pass ``False`` for raw pixels copied from another
+    tool's file and loaded with ``orientation="native"``. This function sees only a NumPy array, so it cannot work
+    that out itself; ``aa.output_to_fits`` reads it from an ``Array2D`` or ``Mask2D``'s provenance.
 
     Parameters
     ----------
@@ -311,9 +389,11 @@ def output_to_fits(
         If `True` and a file already exists with the input file_path the .fits file is overwritten. If `False`, an
         error is raised.
     header_dict
-        A dictionary of values that are written to the header of the .fits file.
+        A dictionary of values that are written to the header of the .fits file. ``PYROWS`` is reserved and dropped.
     ext_name
         The name of the extension in the fits file, which displays in the header of the fits file and is visible.
+    rows_native
+        Whether the array is in PyAutoArray's native row order, so the file is stamped ``PYROWS = 'NATIVE'``.
 
     Examples
     --------
@@ -325,9 +405,11 @@ def output_to_fits(
         values_list=[values],
         header_dict=header_dict,
         ext_name_list=[ext_name] if ext_name is not None else None,
+        rows_native=rows_native,
     )
 
     write_hdu_list(hdu, file_path=file_path, overwrite=overwrite)
+
 
 def write_hdu_list(hdu_list, file_path, overwrite=False):
     """Write an ``HDUList`` to a FITS file, creating directories as needed.
