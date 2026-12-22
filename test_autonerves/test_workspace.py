@@ -225,6 +225,20 @@ def test_below_minimum_library_version_raises_with_upgrade_advice(tmp_path):
     assert "==" not in msg
 
 
+def test_autoreduce_workspace_advice_names_the_pyautoreduce_distribution(tmp_path):
+    """`autoreduce` on PyPI is an unrelated project."""
+    workspace_root = tmp_path / "autoreduce_workspace"
+    workspace_root.mkdir()
+    _write_general_yaml(
+        workspace_root, "version:\n  minimum_library_version: 2026.12.22.1"
+    )
+    with pytest.raises(WorkspaceVersionMismatchError) as info:
+        check_version("2026.12.1.1", workspace_root=workspace_root)
+    msg = str(info.value)
+    assert "pip install --upgrade pyautoreduce\n" in msg
+    assert "--upgrade autoreduce" not in msg
+
+
 def test_old_compatibility_floor_without_release_stamp_is_not_stale(tmp_path):
     _write_general_yaml(tmp_path, "version:\n  minimum_library_version: 2026.7.9.1")
     with warnings.catch_warnings():

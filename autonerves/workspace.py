@@ -131,11 +131,17 @@ def _looks_like_workspace(root):
     return (root / "config").is_dir()
 
 
+# Workspaces whose library has a different name on PyPI. `autoreduce` there is an
+# unrelated project, so the upgrade advice must never name it.
+_DISTRIBUTION_NAMES = {"autoreduce": "pyautoreduce"}
+
+
 def _library_name_from_workspace(workspace_root):
     name = workspace_root.name
     suffix = "_workspace"
     if name.endswith(suffix) and len(name) > len(suffix):
-        return name[: -len(suffix)]
+        library = name[: -len(suffix)]
+        return _DISTRIBUTION_NAMES.get(library, library)
     return None
 
 
