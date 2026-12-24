@@ -58,11 +58,9 @@ _SHARED_EXTRAS = [
     # Intel macOS has no jax wheels. Colab is always linux, so the entry here
     # is deliberately unmarked.
     "optax>=0.2.5",
-    # An upper bound, not a floor: if Colab ships a newer `xxhash` this entry
-    # downgrades it. That matches autofit's own constraint so it is intended,
-    # but it is the only entry here that changes an already-working Colab
-    # package rather than adding a missing one.
-    "xxhash<=3.4.1",
+    # Mirrors autofit's floor. Colab ships a newer `xxhash`, which this leaves
+    # in place.
+    "xxhash>=3.4.1",
     "blackjax>=1.6.2",
     # `jax_zero_contour` is an autogalaxy BASE dependency, reached by the
     # critical-curve code in `autogalaxy/operate/lens_calc.py`. Declared behind
