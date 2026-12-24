@@ -40,11 +40,8 @@ def test__ndarray_via_fits_from():
     assert (arr == np.ones((4, 3))).all()
 
 
-def test__output_to_fits():
-    file_path = test_data_path / "array_out.fits"
-
-    if file_path.exists():
-        os.remove(file_path)
+def test__output_to_fits(tmp_path):
+    file_path = tmp_path / "array_out.fits"
 
     arr = np.array([[10.0, 30.0, 40.0], [92.0, 19.0, 20.0]])
 
@@ -55,11 +52,8 @@ def test__output_to_fits():
     assert (arr == array_load).all()
 
 
-def test__output_to_fits__header_dict():
-    file_path = test_data_path / "array_out.fits"
-
-    if file_path.exists():
-        os.remove(file_path)
+def test__output_to_fits__header_dict(tmp_path):
+    file_path = tmp_path / "array_out.fits"
 
     arr = np.array([[10.0, 30.0, 40.0], [92.0, 19.0, 20.0]])
 

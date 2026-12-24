@@ -334,7 +334,7 @@ class TestSpecifiersTrackAutofit:
           autofit declares the floor `dill>=0.3.1.1`. 0.4.0 satisfies that
           floor, so it is a narrowing and not a drift, and it passes.
         - Anything that is NOT an exact pin (a range: `optax>=0.2.5`,
-          `xxhash<=3.4.1`) must match autofit's specifier as an exact STRING.
+          `xxhash>=3.4.1`) must match autofit's specifier as an exact STRING.
           Merely overlapping autofit's range is not enough — for these the list
           is meant to MIRROR the file, and a looser-but-overlapping range is
           exactly how it would quietly drift away from it.
