@@ -242,13 +242,14 @@ def test_setup_invalid_raises_at_import():
     "value, expected",
     [("False", False), ("0", False), ("false", False), (None, True), ("True", True), ("1", True)],
 )
-def test_x64_respected_by_jax(value, expected):
+@pytest.mark.parametrize("imports", ["autonerves, jax", "jax, autonerves"])
+def test_x64_respected_by_jax(imports, value, expected):
     pytest.importorskip("jax")
     overrides = {"JAX_PLATFORMS": "cpu"}
     if value is not None:
         overrides["JAX_ENABLE_X64"] = value
     result = _run(
-        "import autonerves, jax; print(jax.config.read('jax_enable_x64'))", **overrides
+        f"import {imports}; print(jax.config.read('jax_enable_x64'))", **overrides
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == str(expected)
