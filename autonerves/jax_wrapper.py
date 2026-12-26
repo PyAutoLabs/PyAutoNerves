@@ -1,5 +1,6 @@
 import importlib.util
 import logging
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,12 @@ jax_enable_x64 = os.environ.get("JAX_ENABLE_X64")
 if jax_enable_x64 is None:
 
     os.environ["JAX_ENABLE_X64"] = "True"
+
+    # JAX reads the variable when it is imported, so if it already has been the
+    # config must be set too. Otherwise `import jax` before a PyAuto library
+    # silently gives single precision.
+    if sys.modules.get("jax") is not None:
+        sys.modules["jax"].config.update("jax_enable_x64", True)
 
     logger.info(
         """
