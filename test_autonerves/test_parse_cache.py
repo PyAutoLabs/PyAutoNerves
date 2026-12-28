@@ -5,6 +5,7 @@ while each file is parsed at most once per process.
 """
 
 import collections
+import importlib
 import json
 import os
 from pathlib import Path
@@ -70,13 +71,13 @@ def _clear_cache():
 @pytest.fixture(name="parse_counter")
 def make_parse_counter(monkeypatch):
     counts = collections.Counter()
-    original = yaml.safe_load
+    original = yaml.load
 
-    def counting_safe_load(stream, *args, **kwargs):
+    def counting_load(stream, *args, **kwargs):
         counts[getattr(stream, "name", None)] += 1
         return original(stream, *args, **kwargs)
 
-    monkeypatch.setattr(yaml, "safe_load", counting_safe_load)
+    monkeypatch.setattr(yaml, "load", counting_load)
     return counts
 
 
@@ -117,6 +118,30 @@ def test_returned_objects_are_independent(tmp_path):
     first["section"]["key"].append(3)
 
     assert parse_cache.load_yaml(path) == {"section": {"key": [1, 2]}}
+
+
+def test_malformed_yaml_gives_the_error_of_safe_load(tmp_path):
+    path = tmp_path / "general.yaml"
+    path.write_text("a: 1\nb: [1, 2\nc: 3\n")
+
+    with pytest.raises(yaml.YAMLError) as expected:
+        _fresh_load(path, "yaml")
+    with pytest.raises(yaml.YAMLError) as error:
+        parse_cache.load_yaml(path)
+
+    assert str(error.value) == str(expected.value)
+    assert "general.yaml" in str(error.value)
+
+
+def test_without_libyaml_the_python_loader_is_used(tmp_path, monkeypatch):
+    path = tmp_path / "general.yaml"
+    path.write_text("a: 1\n")
+    with monkeypatch.context() as m:
+        m.delattr(yaml, "CSafeLoader", raising=False)
+        module = importlib.reload(parse_cache)
+        assert module._FastLoader is yaml.SafeLoader
+        assert module.load_yaml(path) == {"a": 1}
+    importlib.reload(parse_cache)
 
 
 def test_changed_file_is_reparsed(tmp_path, parse_counter):

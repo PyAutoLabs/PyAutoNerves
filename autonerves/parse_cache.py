@@ -29,9 +29,21 @@ def clear():
     _cache.clear()
 
 
+# libyaml's loader: about eight times faster than ``yaml.SafeLoader``. It gives the
+# same objects, except that it also accepts a tab as white space (``a:<TAB>1``) and
+# reads a bare ``!`` as an empty string. PyYAML may be built without it.
+_FastLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def _parse_yaml(f):
-    # Looked up at call time so a hook on ``yaml.safe_load`` sees every real parse.
-    return yaml.safe_load(f)
+    # Looked up at call time so a hook on ``yaml.load`` sees every real parse.
+    try:
+        return yaml.load(f, Loader=_FastLoader)
+    except yaml.YAMLError:
+        # libyaml refuses a few valid files, such as ``{a:}``. An error that is one
+        # keeps the wording of the Python loader.
+        f.seek(0)
+        return yaml.safe_load(f)
 
 
 def _parse_json(f):
