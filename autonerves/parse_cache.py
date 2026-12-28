@@ -29,9 +29,19 @@ def clear():
     _cache.clear()
 
 
+# libyaml's loader: about eight times faster than ``yaml.SafeLoader``, same result.
+# PyYAML may be built without it.
+_FastLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def _parse_yaml(f):
-    # Looked up at call time so a hook on ``yaml.safe_load`` sees every real parse.
-    return yaml.safe_load(f)
+    # Looked up at call time so a hook on ``yaml.load`` sees every real parse.
+    try:
+        return yaml.load(f, Loader=_FastLoader)
+    except yaml.YAMLError:
+        # The Python loader decides what is an error, and words it as before.
+        f.seek(0)
+        return yaml.safe_load(f)
 
 
 def _parse_json(f):
