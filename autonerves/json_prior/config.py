@@ -1,6 +1,7 @@
 import inspect
 import json
 import logging
+import warnings
 from collections.abc import Sized
 from pathlib import Path
 from typing import List, Type, Tuple
@@ -22,6 +23,17 @@ default_prior = {
 
 
 def make_config_for_class(cls):
+    """
+    The config path of ``cls`` and a default prior for each constructor argument.
+
+    Deprecated, with ``default_prior``: nothing in the PyAuto libraries uses either.
+    """
+    warnings.warn(
+        "make_config_for_class and default_prior are deprecated and will be removed in a "
+        "future release: write the prior config file by hand.",
+        FutureWarning,
+        stacklevel=2,
+    )
     path = path_for_class(cls)
     arg_spec = inspect.getfullargspec(cls)
     arguments = arg_spec.args[1:]

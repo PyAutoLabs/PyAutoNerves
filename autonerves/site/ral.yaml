@@ -1,5 +1,5 @@
 # RAL (Rutherford Appleton Laboratory) Slurm cluster used for the Euclid strong-lens work.
-# Loaded by `conf.instance.push_site("ral")`; see autonerves/site_config.py for the schema.
+# Loaded by `load_site(site_path("ral"))`; see autonerves/site_config.py for the schema.
 #
 # Values marked `unverified: true` have not been confirmed against the cluster
 # (`scontrol show config`, `scontrol show partition`, `lscpu` on a compute node) and are
