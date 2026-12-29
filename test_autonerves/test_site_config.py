@@ -1,5 +1,5 @@
 """
-The site layer (``autonerves.site_config``, ``Config.push_site``): schema validation,
+The site layer (``autonerves.site_config``): schema validation,
 values with ``unverified`` flags and ranges, the shipped RAL site and its GPU-only rule.
 """
 import subprocess
@@ -15,6 +15,7 @@ from autonerves.site_config import (
     SiteConfigException,
     SiteValue,
     load_site,
+    site_path,
     validate,
 )
 
@@ -31,31 +32,43 @@ VALID = {
 }
 
 
-def test_push_site_loads_the_shipped_ral_site(config):
-    site = config.push_site("ral")
+def test_ral_loads_the_shipped_site(config):
+    site = load_site(site_path("ral", config_paths=config.paths))
 
-    assert config.site is site
     assert site.name == "ral"
     assert site.source == PACKAGE_SITE_DIRECTORY / "ral.yaml"
     assert set(site.partitions) == {"ral", "gpu"}
 
 
 def test_ral_gpu_partition_is_gpu_only(config):
-    site = config.push_site("ral")
+    site = load_site(site_path("ral", config_paths=config.paths))
 
     assert site.partition("gpu").gpu_only
     assert site.partition("gpu").gpu_model == "A100"
     assert not site.partition("ral").gpu_only
-    assert [p.name for p in site.cpu_partitions] == ["ral"]
 
-    site.check_cpu_job("ral")
+
+def test_deprecated_cpu_job_names_work_and_warn(config):
+    site = load_site(site_path("ral", config_paths=config.paths))
+
+    with pytest.warns(FutureWarning, match="accepts_cpu_jobs") as raised:
+        assert site.partition("ral").accepts_cpu_jobs
+    assert raised[0].filename == __file__
+    with pytest.warns(FutureWarning, match="cpu_partitions") as raised:
+        assert [p.name for p in site.cpu_partitions] == ["ral"]
+    assert len(raised) == 1 and raised[0].filename == __file__
+
+    with pytest.warns(FutureWarning, match="check_partitions"):
+        site.check_cpu_job("ral")
     for partitions in ("gpu", "ral,gpu", "gpu,ral", ["ral", "gpu"]):
-        with pytest.raises(SiteConfigException, match="gpu_only"):
-            site.check_cpu_job(partitions)
+        with pytest.warns(FutureWarning) as raised:
+            with pytest.raises(SiteConfigException, match="gpu_only"):
+                site.check_cpu_job(partitions)
+        assert len(raised) == 1
 
 
 def test_ral_unconfirmed_constants_are_unverified_ranges(config):
-    site = config.push_site("ral")
+    site = load_site(site_path("ral", config_paths=config.paths))
 
     unverified = site.unverified()
     assert "pue" in unverified
@@ -81,20 +94,20 @@ def test_config_directory_site_overrides_the_shipped_one(tmp_path, files_directo
     (tmp_path / "site" / "ral.yaml").write_text(yaml.safe_dump(VALID))
     config = conf.Config(tmp_path, files_directory / "default")
 
-    site = config.push_site("ral")
+    site = load_site(site_path("ral", config_paths=config.paths))
 
     assert site.source == tmp_path / "site" / "ral.yaml"
     assert site.name == "toy"
 
 
-def test_push_site_by_path_and_unknown_name(tmp_path, config):
+def test_site_path_by_path_and_unknown_name(tmp_path, config):
     path = tmp_path / "mine.yaml"
     path.write_text(yaml.safe_dump({k: v for k, v in VALID.items() if k != "name"}))
 
-    assert config.push_site(path).name == "mine"
+    assert load_site(site_path(str(path), config_paths=config.paths)).name == "mine"
 
     with pytest.raises(SiteConfigException, match="No site file"):
-        config.push_site("no_such_site")
+        site_path("no_such_site", config_paths=config.paths)
 
 
 def test_site_value_forms():
@@ -141,15 +154,15 @@ def test_nerves_imports_no_autofit():
     Loading a site imports nothing from autofit (Nerves sits below the libraries).
     """
     code = (
-        "import sys; from autonerves import conf; "
-        "conf.Config().push_site('ral'); "
+        "import sys; from autonerves.site_config import load_site, site_path; "
+        "load_site(site_path('ral')); "
         "assert not [m for m in sys.modules if m.split('.')[0] == 'autofit'], 'autofit'"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(conf.__file__).parents[1])
 
 
 def test_ral_carbon_intensity_bases(config):
-    site = config.push_site("ral")
+    site = load_site(site_path("ral", config_paths=config.paths))
 
     assert site.ci_basis == "regional"
     assert site.ci().central == 188

@@ -1,6 +1,6 @@
 """
 The site layer: facts about the computing site a campaign runs on, loaded from a
-``site/<name>.yaml`` file by ``Config.push_site(name)``.
+``site/<name>.yaml`` file by ``load_site(site_path(name))``.
 
 A site file names the scheduler partitions jobs may use and the constants an energy
 and carbon estimate needs, in the vocabulary of GA4HPC's ``cluster_info.yaml``:
@@ -44,13 +44,14 @@ site without the table gives no carbon figure (energy only); nothing falls back 
 world-average default.
 
 A partition with ``gpu_only: true`` takes GPU jobs only: a planner must never place a
-CPU-only job there (``Site.cpu_partitions`` leaves it out, ``Site.check_cpu_job``
-raises).
+CPU-only job there (PyAutoFit's ``autofit.campaign.lint.check_partitions`` checks this).
 
 The site files shipped with autonerves are in ``autonerves/site/``; a
-``site/<name>.yaml`` in any pushed config directory overrides the shipped one.
+``site/<name>.yaml`` in one of ``config_paths`` overrides the shipped one, e.g.
+``site_path(name, config_paths=conf.instance.paths)``.
 """
 import re
+import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
@@ -158,6 +159,17 @@ class SiteValue:
         return f"SiteValue({self.value!r}{flag})"
 
 
+def _warn_deprecated(name: str, instead: str):
+    """
+    Warn, as a ``FutureWarning`` so end users see it, that ``name`` is deprecated.
+    """
+    warnings.warn(
+        f"{name} is deprecated and will be removed in a future release: {instead}.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 class Partition:
     def __init__(self, name: str, raw: Dict):
         self.name = name
@@ -180,6 +192,8 @@ class Partition:
 
     @property
     def accepts_cpu_jobs(self) -> bool:
+        """Deprecated: use ``not partition.gpu_only``."""
+        _warn_deprecated("Partition.accepts_cpu_jobs", "use `not partition.gpu_only`")
         return not self.gpu_only
 
     def __repr__(self):
@@ -221,21 +235,32 @@ class Site:
     def cpu_partitions(self) -> List[Partition]:
         """
         The partitions a CPU-only job may use (every partition not ``gpu_only``).
+
+        Deprecated: filter ``site.partitions`` on ``gpu_only``.
         """
-        return [p for p in self.partitions.values() if p.accepts_cpu_jobs]
+        _warn_deprecated("Site.cpu_partitions", "filter `site.partitions` on `gpu_only`")
+        return self._cpu_partitions()
+
+    def _cpu_partitions(self) -> List[Partition]:
+        return [p for p in self.partitions.values() if not p.gpu_only]
 
     def check_cpu_job(self, partitions: Union[str, List[str]]):
         """
         Raise if a CPU-only job would be sent to a ``gpu_only`` partition.
         ``partitions`` is a partition name, a Slurm list (``"ral,gpu"``) or a list.
+
+        Deprecated: use PyAutoFit's ``autofit.campaign.lint.check_partitions``.
         """
+        _warn_deprecated(
+            "Site.check_cpu_job", "use `autofit.campaign.lint.check_partitions`"
+        )
         if isinstance(partitions, str):
             partitions = partitions.split(",")
         for name in partitions:
             if self.partition(name.strip()).gpu_only:
                 raise SiteConfigException(
                     f"Partition {name.strip()!r} of site {self.name!r} is gpu_only: "
-                    f"CPU-only jobs must use {[p.name for p in self.cpu_partitions]}."
+                    f"CPU-only jobs must use {[p.name for p in self._cpu_partitions()]}."
                 )
 
     @property
