@@ -6,14 +6,21 @@ logger = logging.getLogger(__name__)
 
 import os
 
-from autonerves.environment import SETUP_ENV_VAR, detect_cores, parse_setup_intent
+from autonerves.environment import (
+    LIBRARY_THREADS_ENV_VAR,
+    SETUP_ENV_VAR,
+    detect_cores,
+    parse_setup_intent,
+)
 
 # PYAUTO_SETUP is read before anything can import JAX, because JAX_PLATFORMS and the
 # thread variables only take effect if set before JAX (and the BLAS / numba thread
 # pools) initialise. An explicit CPU intent ("cpu", or a setup_id whose device token
 # is cpu, e.g. numba_cpu_sparse_fp64) pins JAX to the CPU and sizes the thread pools
 # to the detected cores; "auto", unset and "gpu" set nothing. A value the user has
-# already set is never overwritten. Invalid values raise ValueError naming the
+# already set is never overwritten. The thread variables set here suit one process, so
+# they are recorded in LIBRARY_THREADS_ENV_VAR for PyAutoFit, which lowers them in each
+# worker of a multiprocessing pool; a subprocess inherits the record with them. Invalid values raise ValueError naming the
 # allowed forms (see autonerves.environment.parse_setup_intent).
 _setup_intent = parse_setup_intent(os.environ.get(SETUP_ENV_VAR))
 
@@ -30,6 +37,14 @@ if _setup_intent == "cpu":
         if _key not in os.environ:
             os.environ[_key] = _value
             _applied[_key] = _value
+    _threads_set = ",".join(
+        f"{_key}={_value}" for _key, _value in _applied.items() if _key != "JAX_PLATFORMS"
+    )
+    if _threads_set:
+        _inherited = os.environ.get(LIBRARY_THREADS_ENV_VAR)
+        os.environ[LIBRARY_THREADS_ENV_VAR] = (
+            f"{_inherited},{_threads_set}" if _inherited else _threads_set
+        )
     logger.info(
         f"{SETUP_ENV_VAR}={os.environ[SETUP_ENV_VAR]!r} requests CPU: set {_applied} "
         "(variables already set were left unchanged)."
