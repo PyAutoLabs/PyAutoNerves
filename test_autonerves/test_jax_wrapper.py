@@ -168,6 +168,7 @@ SETUP_VARS = (
     "NUMBA_NUM_THREADS",
     "JAX_ENABLE_X64",
     "SLURM_CPUS_PER_TASK",
+    "PYAUTO_NERVES_SET_THREADS",
 )
 THREAD_VARS = SETUP_VARS[2:6]
 
@@ -220,6 +221,35 @@ def test_setup_cpu_never_overwrites_user_values():
     assert env["OMP_NUM_THREADS"] == "1"
     assert env["JAX_PLATFORMS"] == "cuda,cpu"
     assert env["MKL_NUM_THREADS"] == "3"
+
+
+def test_setup_cpu_records_only_the_threads_it_set():
+    env = _env_after_import(
+        PYAUTO_SETUP="cpu", SLURM_CPUS_PER_TASK="3", OMP_NUM_THREADS="1"
+    )
+    assert env["PYAUTO_NERVES_SET_THREADS"] == (
+        "MKL_NUM_THREADS=3,OPENBLAS_NUM_THREADS=3,NUMBA_NUM_THREADS=3"
+    )
+
+
+def test_subprocess_keeps_the_inherited_record_of_threads():
+    parent = _env_after_import(PYAUTO_SETUP="cpu", SLURM_CPUS_PER_TASK="3")
+    child = _env_after_import(**parent)
+    assert child == parent
+
+    del parent["MKL_NUM_THREADS"]
+    child = _env_after_import(**{**parent, "SLURM_CPUS_PER_TASK": "2"})
+    assert child["MKL_NUM_THREADS"] == "2"
+    # The later entry is the one which holds.
+    record = child["PYAUTO_NERVES_SET_THREADS"].split(",")
+    assert dict(item.split("=") for item in record)["MKL_NUM_THREADS"] == "2"
+
+
+def test_threads_are_not_recorded_when_none_are_set():
+    assert _env_after_import()["PYAUTO_NERVES_SET_THREADS"] is None
+    pinned = {key: "1" for key in THREAD_VARS}
+    env = _env_after_import(PYAUTO_SETUP="cpu", **pinned)
+    assert env["PYAUTO_NERVES_SET_THREADS"] is None
 
 
 @pytest.mark.parametrize("value", [None, "", "auto", "gpu", "jax_gpu_dense_fp64"])

@@ -22,6 +22,11 @@ from typing import Optional
 
 SETUP_ENV_VAR = "PYAUTO_SETUP"
 
+# Written by ``autonerves.jax_wrapper``, not by the user: the thread variables it set, as
+# "NAME=VALUE,NAME=VALUE". PyAutoFit (``autofit.non_linear.parallel.threads``) reads it by this
+# name, to lower those values in each worker process but keep any the user set.
+LIBRARY_THREADS_ENV_VAR = "PYAUTO_NERVES_SET_THREADS"
+
 SETUP_BACKENDS = ("jax", "numba", "numpy")
 SETUP_DEVICES = ("cpu", "gpu")
 SETUP_PRECISIONS = ("fp64", "fp32", "mp")
