@@ -109,11 +109,6 @@ class Config:
                     f"{config_path} passed as config path. Did you mean to use output_path={config_path}?"
                 )
 
-        self._prior_config = None
-
-        self._configs = list()
-        self._dict = DictWrapper(self.paths)
-
         self.configs = list(map(RecursiveConfig, config_paths))
 
         self.output_path = output_path
@@ -125,24 +120,34 @@ class Config:
 
         Lazily recurse directories to load configuration.
         """
-        if self._dict is None:
-            self._dict = DictWrapper(self.paths)
+        configs, loaded = self._state
+        if "dict" not in loaded:
+            loaded.setdefault("dict", self._dict_from(configs))
+        return loaded["dict"]
 
-            def recurse_config(config, d):
-                try:
-                    for key, value in config.items():
-                        if isinstance(value, AbstractConfig):
-                            if key not in d:
-                                d[key] = DictWrapper(self.paths)
-                            recurse_config(value, d=d[key])
-                        else:
-                            d[key] = value
-                except KeyError as e:
-                    logger.debug(e)
+    @staticmethod
+    def _dict_from(configs) -> DictWrapper:
+        """
+        Load every config file, the last config first, so that earlier configs override later ones.
+        """
+        paths = [config.path for config in configs]
 
-            for config_ in reversed(self._configs):
-                recurse_config(config_, self._dict)
-        return self._dict
+        def recurse_config(config, d):
+            try:
+                for key, value in config.items():
+                    if isinstance(value, AbstractConfig):
+                        if key not in d:
+                            d[key] = DictWrapper(paths)
+                        recurse_config(value, d=d[key])
+                    else:
+                        d[key] = value
+            except KeyError as e:
+                logger.debug(e)
+
+        dictionary = DictWrapper(paths)
+        for config_ in reversed(configs):
+            recurse_config(config_, dictionary)
+        return dictionary
 
     def configure_logging(self):
         """
@@ -173,17 +178,21 @@ class Config:
 
     @property
     def configs(self):
-        return self._configs
+        return self._state[0]
 
     @configs.setter
     def configs(self, configs):
         """
         When the list of configs is updated this invalidates the current config
         dictionary
+
+        The list is kept together with what is loaded from it, and the two are replaced in
+        one assignment. Threads may therefore read the config at the same time: what is
+        loaded is added only once it is complete, the first thread to finish provides it for
+        all, and a load which began before the list changed is not seen after it. There is no
+        lock, which a forked process could inherit while it is held.
         """
-        self._prior_config = None
-        self._dict = None
-        self._configs = configs
+        self._state = (configs, {})
 
     def __getitem__(self, item):
         return self.dict[item]
@@ -193,7 +202,7 @@ class Config:
 
     @property
     def paths(self):
-        return [config.path for config in self._configs]
+        return [config.path for config in self.configs]
 
     @property
     def prior_config(self) -> PriorConfigWrapper:
@@ -201,11 +210,18 @@ class Config:
         Configuration for priors. This indicates, for example, the mean and the width of priors
         for the attributes of given classes.
         """
-        if self._prior_config is None:
-            self._prior_config = PriorConfigWrapper(
-                [JSONPriorConfig.from_directory(path / "priors") for path in self.paths]
+        configs, loaded = self._state
+        if "prior_config" not in loaded:
+            loaded.setdefault(
+                "prior_config",
+                PriorConfigWrapper(
+                    [
+                        JSONPriorConfig.from_directory(config.path / "priors")
+                        for config in configs
+                    ]
+                ),
             )
-        return self._prior_config
+        return loaded["prior_config"]
 
     def push(
         self,
